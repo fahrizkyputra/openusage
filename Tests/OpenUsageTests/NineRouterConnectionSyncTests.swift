@@ -217,7 +217,8 @@ final class NineRouterResyncTests: XCTestCase {
 
         XCTAssertEqual(store.accounts.filter { $0.parentID == alice.id }.map(\.upstream), ["a1"])
         XCTAssertEqual(store.accounts.filter { $0.parentID == bob.id }.map(\.upstream), ["b1"])
-        XCTAssertEqual(http.requests.count, 2, "one read per key, never one key's answer for the other")
+        XCTAssertEqual(http.requests.filter { $0.url.path == "/openusage/v1/accounts" }.map { $0.headers["Authorization"] ?? "" }.sorted(),
+                       ["Bearer sk-alice", "Bearer sk-bob"], "one list read per key, never one key's answer for the other")
     }
 
     func testANewConnectionLandsBesideItsProviderAndExistingCardsNeverMove() throws {
