@@ -142,3 +142,100 @@ final class NineRouterConnectionSyncTests: XCTestCase {
                        "four cards, one call: the answer is shared for the refresh interval")
     }
 }
+
+/// The list of connection accounts follows the server on every successful read, not only at import, and
+/// each Kitchen account reads with its own key.
+@MainActor
+final class NineRouterResyncTests: XCTestCase {
+    private let host = URL(string: "https://kitchen.example.com")!
+
+    private func connections(_ json: String) throws -> [KitchenConnection] {
+        try XCTUnwrap(NineRouterUsageMapper.connections(Data(json.utf8)))
+    }
+
+    private func wired(_ store: AccountStore, http: RoutingHTTPClient) -> (KitchenReadShare, () -> [AccountProviderRuntime]) {
+        let share = KitchenReadShare()
+        share.onRead = { id, list in try? store.syncKitchenConnections(of: id, to: list) }
+        return (share, {
+            ProviderCatalog.make(accounts: store.accounts, vault: store.credentialVault, http: http,
+                                 kitchenHost: self.host, kitchenReads: share)
+        })
+    }
+
+    func testASuccessfulReadAddsNewConnectionsAndRemovesGoneOnes() async throws {
+        let store = AccountStore(defaults: isolatedDefaults(), vault: InMemoryCredentialVault())
+        let kitchen = store.add(kind: .ninerouterKitchen, label: "Team", credential: .apiKey("sk-team"))
+        try store.syncKitchenConnections(of: kitchen.id, to: connections(
+            #"{"accounts":[{"id":"old","name":"Old","provider":"claude","status":"ok"}]}"#))
+        let http = RoutingHTTPClient { _ in
+            .json(#"{"accounts":[{"id":"new","name":"New","provider":"claude","status":"ok"}]}"#)
+        }
+        let (_, make) = wired(store, http: http)
+
+        _ = await make()[0].refresh()
+
+        XCTAssertEqual(store.accounts.map(\.upstream), [nil, "new"], "the server's list wins after a read")
+    }
+
+    func testAFailedReadKeepsTheAccountsAsTheyWere() async throws {
+        let store = AccountStore(defaults: isolatedDefaults(), vault: InMemoryCredentialVault())
+        let kitchen = store.add(kind: .ninerouterKitchen, label: "Team", credential: .apiKey("sk-team"))
+        try store.syncKitchenConnections(of: kitchen.id, to: connections(
+            #"{"accounts":[{"id":"a","name":"A","provider":"claude","status":"ok"}]}"#))
+        for status in [401, 502] {
+            let http = RoutingHTTPClient { _ in .json("{}", status: status) }
+            let (_, make) = wired(store, http: http)
+            _ = await make()[0].refresh()
+            XCTAssertEqual(store.accounts.map(\.upstream), [nil, "a"], "HTTP \(status) is not an empty list")
+        }
+    }
+
+    func testAKeyThatLosesEveryAccountKeepsOnlyTheKitchenAccount() async throws {
+        let store = AccountStore(defaults: isolatedDefaults(), vault: InMemoryCredentialVault())
+        let kitchen = store.add(kind: .ninerouterKitchen, label: "Team", credential: .apiKey("sk-team"))
+        try store.syncKitchenConnections(of: kitchen.id, to: connections(
+            #"{"accounts":[{"id":"a","name":"A","provider":"claude","status":"ok"}]}"#))
+        let (_, make) = wired(store, http: RoutingHTTPClient { _ in .json(#"{"accounts":[]}"#) })
+
+        _ = await make()[0].refresh()
+
+        XCTAssertEqual(store.accounts.map(\.id), [kitchen.id])
+    }
+
+    func testTwoKitchenAccountsEachReadWithTheirOwnKeyAndKeepTheirOwnConnections() async throws {
+        let store = AccountStore(defaults: isolatedDefaults(), vault: InMemoryCredentialVault())
+        let alice = store.add(kind: .ninerouterKitchen, label: "Alice", credential: .apiKey("sk-alice"))
+        let bob = store.add(kind: .ninerouterKitchen, label: "Bob", credential: .apiKey("sk-bob"))
+        let http = RoutingHTTPClient { request in
+            request.headers["Authorization"] == "Bearer sk-alice"
+                ? .json(#"{"accounts":[{"id":"a1","name":"Alice Claude","provider":"claude","status":"ok"}]}"#)
+                : .json(#"{"accounts":[{"id":"b1","name":"Bob Codex","provider":"codex","status":"ok"}]}"#)
+        }
+        let (_, make) = wired(store, http: http)
+
+        for runtime in make() { _ = await runtime.refresh() }
+
+        XCTAssertEqual(store.accounts.filter { $0.parentID == alice.id }.map(\.upstream), ["a1"])
+        XCTAssertEqual(store.accounts.filter { $0.parentID == bob.id }.map(\.upstream), ["b1"])
+        XCTAssertEqual(http.requests.count, 2, "one read per key, never one key's answer for the other")
+    }
+
+    func testANewConnectionLandsBesideItsProviderAndExistingCardsNeverMove() throws {
+        let store = AccountStore(defaults: isolatedDefaults(), vault: InMemoryCredentialVault())
+        let kitchen = store.add(kind: .ninerouterKitchen, label: "Team", credential: .apiKey("sk-team"))
+        try store.syncKitchenConnections(of: kitchen.id, to: connections(#"""
+        {"accounts":[{"id":"c1","name":"Claude A","provider":"claude","status":"ok"},
+                     {"id":"x1","name":"Codex A","provider":"codex","status":"ok"}]}
+        """#))
+        let before = store.accounts.map(\.id)
+
+        try store.syncKitchenConnections(of: kitchen.id, to: connections(#"""
+        {"accounts":[{"id":"c1","name":"Claude A","provider":"claude","status":"ok"},
+                     {"id":"x1","name":"Codex A","provider":"codex","status":"ok"},
+                     {"id":"c2","name":"Claude B","provider":"claude","status":"ok"}]}
+        """#))
+
+        XCTAssertEqual(store.accounts.map(\.upstream), [nil, "c1", "c2", "x1"], "after the last Claude card")
+        XCTAssertEqual(store.accounts.map(\.id).filter(before.contains), before, "existing cards keep their order and ids")
+    }
+}
