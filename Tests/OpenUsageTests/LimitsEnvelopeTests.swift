@@ -283,6 +283,13 @@ final class LimitsEnvelopeTests: XCTestCase {
     }
 
     @MainActor
+    func testAKitchenConnectionAccountExportsItsWindows() {
+        let account = Account(kind: .ninerouterKitchen, label: "Claude Team", upstream: "c1")
+        let keys = AccountProviderRuntime.widgetDescriptors(for: account).flatMap(\.limitResources).map(\.key)
+        XCTAssertEqual(keys, ["window1", "window2", "window3", "window4", "window5", "window6"])
+    }
+
+    @MainActor
     func testEveryProviderKindDeclaresTheDocumentedResourceKeys() {
         let actual = Dictionary(uniqueKeysWithValues: ProviderKind.allCases.map { kind in
             let descriptors = AccountProviderRuntime.widgetDescriptors(for: Account(kind: kind, label: kind.displayName))
@@ -300,7 +307,7 @@ final class LimitsEnvelopeTests: XCTestCase {
             "grok": ["weekly"],
             "kimi": ["session", "weekly"],
             "muse": ["session", "weekly"],
-            "ninerouterKitchen": ["window1", "window2", "window3", "window4", "window5", "window6"],
+            "ninerouterKitchen": [], // the summary account; a connection account's keys: testAKitchenConnectionAccountExportsItsWindows
             "ollama": ["session", "weekly", "monthly", "purchasedCredits"],
             "opencode": ["session", "weekly", "monthly"],
             "openrouter": ["balance", "keyLimit"],
