@@ -62,12 +62,26 @@ final class NineRouterUsageMapperTests: XCTestCase {
         XCTAssertEqual(connections[2].windows, [])
     }
 
-    func testSummaryTextNamesASingleKindOfProblemOrSaysNeedAttention() throws {
-        let one = try XCTUnwrap(NineRouterUsageMapper.connections(Data(
-            #"{"accounts":[{"id":"a","name":"A","provider":"c","status":"ok"},{"id":"b","name":"B","provider":"c","status":"paused"}]}"#.utf8)))
-        XCTAssertEqual(NineRouterUsageMapper.summary(one), "2 active · 1 paused")
-        let many = try XCTUnwrap(NineRouterUsageMapper.connections(Data(kitchenAccountsJSON.utf8)))
-        XCTAssertEqual(NineRouterUsageMapper.summary(many), "3 active · 2 need attention")
-        XCTAssertEqual(NineRouterUsageMapper.summary(Array(one.prefix(1))), "1 active")
+    func testSummaryGroupsFollowTheServersOrderAndCountEachStatus() throws {
+        let body = #"{"accounts":[{"id":"a","name":"A","provider":"claude","status":"cooling_down"},{"id":"b","name":"B","provider":"codex","status":"ok"},{"id":"c","name":"C","provider":"claude","status":"paused"},{"id":"d","name":"D","provider":"claude","status":"ok"},{"id":"e","name":"E","provider":"claude","status":"no_balance"},{"id":"f","name":"F","provider":"claude","status":"auth_error"}]}"#
+        let list = try XCTUnwrap(NineRouterUsageMapper.connections(Data(body.utf8)))
+
+        let groups = NineRouterUsageMapper.summaryGroups(list)
+
+        XCTAssertEqual(groups.map(\.title), ["Claude", "Codex"])
+        XCTAssertEqual(groups[0].text, "5 accounts · 1 cooling down · 1 paused · 1 no balance · 1 auth error")
+        XCTAssertEqual(groups[1].text, "1 account")
+    }
+
+    func testMoreProvidersThanGroupRowsFoldIntoTheLastRow() throws {
+        let providers = ["claude", "codex", "opencode-go", "openrouter", "gemini", "kimi", "glm"]
+        let entries = providers.enumerated().map { #"{"id":"p\#($0.offset)","name":"N","provider":"\#($0.element)","status":"ok"}"# }
+        let list = try XCTUnwrap(NineRouterUsageMapper.connections(Data(#"{"accounts":[\#(entries.joined(separator: ","))]}"#.utf8)))
+
+        let groups = NineRouterUsageMapper.summaryGroups(list)
+
+        XCTAssertEqual(groups.count, NineRouterUsageMapper.groupSlots)
+        XCTAssertEqual(groups.last?.title, "Other Providers")
+        XCTAssertEqual(groups.last?.text, "3 accounts")
     }
 }

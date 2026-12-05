@@ -50,19 +50,29 @@ final class NineRouterSummaryCardTests: XCTestCase {
         request.url.path.hasSuffix("/daily") ? .json(daily()) : .json(summaryAccounts)
     }
 
-    func testTheSummaryShowsTheChosenAccountTheAccountCountAndTheSpendRows() async throws {
+    func testTheSummaryCountsAccountsPerProviderAndCopiesNoBars() async throws {
         let (result, _) = try await refresh { Self.live($0) }
 
         let snapshot = try result.get()
-        XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Weekly", "Accounts", "Today", "Yesterday", "Last 30 Days"])
-        guard case .progress("Session", 23, _, _, _, _) = try XCTUnwrap(snapshot.line(label: "Session")),
-              case .progress("Weekly", 57, _, _, _, _) = try XCTUnwrap(snapshot.line(label: "Weekly")) else {
-            return XCTFail("the 23% / 57% account, both bars from the same one (the 100% one is paused)")
-        }
-        XCTAssertEqual(snapshot.lineTitles?["Session"], "Session · AI-TECH - TEAM")
-        XCTAssertEqual(snapshot.lineTitles?["Weekly"], "Weekly · AI-TECH - TEAM")
-        guard case .badge("Accounts", let text) = try XCTUnwrap(snapshot.line(label: "Accounts")) else { return XCTFail("badge") }
-        XCTAssertEqual(text, "5 active · 1 paused")
+        XCTAssertEqual(snapshot.lines.map(\.label), ["Group 1", "Group 2", "Group 3", "Today", "Yesterday", "Last 30 Days"])
+        XCTAssertNil(snapshot.line(label: "Session"), "no bar copied from one account")
+        XCTAssertNil(snapshot.line(label: "Weekly"))
+        XCTAssertEqual(snapshot.lineTitles?["Group 1"], "Claude")
+        guard case .badge("Group 1", let claude) = try XCTUnwrap(snapshot.line(label: "Group 1")) else { return XCTFail("badge") }
+        XCTAssertEqual(claude, "3 accounts · 1 paused")
+        XCTAssertEqual(snapshot.lineTitles?["Group 2"], "Anthropic Compatible")
+        XCTAssertEqual(snapshot.lineTitles?["Group 3"], "OpenRouter")
+        guard case .badge("Group 3", let router) = try XCTUnwrap(snapshot.line(label: "Group 3")) else { return XCTFail("badge") }
+        XCTAssertEqual(router, "1 account")
+    }
+
+    func testSpendRowsSayTheyAreTheKitchenTotal() async throws {
+        let (result, _) = try await refresh { Self.live($0) }
+
+        let snapshot = try result.get()
+        XCTAssertEqual(snapshot.lineTitles?["Today"], "Today (Kitchen Total)")
+        XCTAssertEqual(snapshot.lineTitles?["Yesterday"], "Yesterday (Kitchen Total)")
+        XCTAssertEqual(snapshot.lineTitles?["Last 30 Days"], "Last 30 Days (Kitchen Total)")
     }
 
     func testSpendComesFromTheServersDaysAndMatchesItsCost() async throws {
@@ -77,23 +87,11 @@ final class NineRouterSummaryCardTests: XCTestCase {
         XCTAssertEqual(month.first { $0.kind == .dollars }?.number, (0..<30).reduce(0, +).doubleValue, "the 30 server days, summed")
     }
 
-    func testEveryAccountPausedHidesBothBarsButKeepsTheCountAndTheSpend() async throws {
-        let paused = #"{"accounts":[{"id":"a","name":"A","provider":"claude","sessionPercent":90,"weeklyPercent":40,"status":"paused"}]}"#
-        let (result, _) = try await refresh { $0.url.path.hasSuffix("/daily") ? .json(Self.daily()) : .json(paused) }
-
-        let snapshot = try result.get()
-        XCTAssertNil(snapshot.line(label: "Session"))
-        XCTAssertNil(snapshot.line(label: "Weekly"))
-        XCTAssertNotNil(snapshot.line(label: "Accounts"))
-        XCTAssertNotNil(snapshot.line(label: "Today"))
-    }
-
     func testAFailedDailyReadStillShowsTheMetersAndTheCount() async throws {
         let (result, _) = try await refresh { $0.url.path.hasSuffix("/daily") ? .json("{}", status: 502) : .json(summaryAccounts) }
 
         let snapshot = try result.get()
-        XCTAssertNotNil(snapshot.line(label: "Session"))
-        XCTAssertNotNil(snapshot.line(label: "Accounts"))
+        XCTAssertNotNil(snapshot.line(label: "Group 1"))
         XCTAssertNil(snapshot.line(label: "Today"), "no daily answer, no spend row")
     }
 
