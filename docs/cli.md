@@ -105,7 +105,7 @@ account's right-click menu.
 | Grok | `weekly` |
 | Kimi | `session`, `weekly` |
 | Muse Code | `session`, `weekly` |
-| 9router Kitchen | `session`, `weekly` |
+| 9router Kitchen | `window1` … `window6` (a connection account's quota windows, in the order 9router lists them; the app shows each under 9router's own name) |
 | Ollama | `session`, `weekly`, `monthly`, `purchasedCredits` |
 | OpenCode | `session`, `weekly`, `monthly` |
 | OpenRouter | `balance`, `keyLimit` |

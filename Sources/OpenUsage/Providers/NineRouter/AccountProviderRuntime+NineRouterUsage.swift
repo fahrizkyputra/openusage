@@ -18,11 +18,15 @@ extension AccountProviderRuntime {
             return NineRouterUsageMapper.connectionUsage(connection)
         }
         guard account.upstream == nil else { throw ProviderError.unavailable("This connection is no longer on the server.") }
-        var usage = ProviderUsage(
-            plan: nil,
-            lines: NineRouterUsageMapper.summaryLines(connections)
-                + [.badge(label: "Accounts", text: NineRouterUsageMapper.summary(connections))],
-            lineTitles: NineRouterUsageMapper.summaryTitles(connections))
+        let groups = NineRouterUsageMapper.summaryGroups(connections)
+        var titles = ["Today": "Today (Kitchen Total)", "Yesterday": "Yesterday (Kitchen Total)",
+                      "Last 30 Days": "Last 30 Days (Kitchen Total)"]
+        var lines: [MetricLine] = []
+        for (index, group) in groups.enumerated() {
+            lines.append(.badge(label: "Group \(index + 1)", text: group.text))
+            titles["Group \(index + 1)"] = group.title
+        }
+        var usage = ProviderUsage(plan: nil, lines: lines, lineTitles: titles)
         usage.history = await refreshHistory(using: NineRouterHistorySource(client: client, apiKey: apiKey))
         return usage
     }

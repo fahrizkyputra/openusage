@@ -159,12 +159,9 @@ extension AccountProviderRuntime {
                 } + [
                     .badge(key: "status", provider: provider, title: "Status"),
                     .values(key: "apiValue30d", provider: provider, title: "API Value 30 Days", metricLabel: "API Value 30 Days")
-                ] : [
-                .percent(key: "session", provider: provider, title: "Session")
-                    .exportingLimit("session", unit: "percent"),
-                .percent(key: "weekly", provider: provider, title: "Weekly")
-                    .exportingLimit("weekly", unit: "percent"),
-                .badge(key: "accounts", provider: provider, title: "Accounts"),
+                ] : (1...NineRouterUsageMapper.groupSlots).map { slot in
+                    .badge(key: "group\(slot)", provider: provider, title: "Group \(slot)")
+                } + [
                 .history(key: "today", provider: provider, .window(.today, .spend, then: .tokens)),
                 .history(key: "yesterday", provider: provider, .window(.yesterday, .spend, then: .tokens)),
                 .history(key: "last30", provider: provider, .window(.lastDays(30), .spend, then: .tokens))

@@ -300,7 +300,7 @@ final class LimitsEnvelopeTests: XCTestCase {
             "grok": ["weekly"],
             "kimi": ["session", "weekly"],
             "muse": ["session", "weekly"],
-            "ninerouterKitchen": ["session", "weekly"],
+            "ninerouterKitchen": ["window1", "window2", "window3", "window4", "window5", "window6"],
             "ollama": ["session", "weekly", "monthly", "purchasedCredits"],
             "opencode": ["session", "weekly", "monthly"],
             "openrouter": ["balance", "keyLimit"],

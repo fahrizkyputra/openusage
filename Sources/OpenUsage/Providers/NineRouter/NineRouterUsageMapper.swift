@@ -47,8 +47,6 @@ struct KitchenConnection: Equatable, Sendable {
 }
 
 enum NineRouterUsageMapper {
-    static let sessionPeriodMs = 5 * 60 * 60 * 1000
-    static let weeklyPeriodMs = 7 * 24 * 60 * 60 * 1000
 
     /// `/v1/accounts`: nil when the body is not an accounts payload. An entry whose id is not a plain token
     /// is dropped, so an id can never add a path segment to a later request. A status an older proxy
@@ -170,69 +168,33 @@ enum NineRouterUsageMapper {
         return ProviderUsage(plan: providerName(connection.provider), lines: lines, lineTitles: titles)
     }
 
-    /// The one connection the summary card shows. Candidates are routable connections (OK or cooling down)
-    /// that report a Session; one whose Weekly is spent (100%) cannot serve requests, so the next is taken.
-    /// Among the rest, the least Session remaining (highest percent below 100). When none has room, the one
-    /// that frees up first: the soonest Session reset, or the soonest Weekly reset when every Weekly is spent.
-    /// Ties break by name, so the card never flips between refreshes. Paused, no-balance, and auth-error
-    /// connections are never candidates; cooling down stays eligible because 9router can route other models
-    /// through it.
-    static func selectedConnection(_ connections: [KitchenConnection]) -> KitchenConnection? {
-        func byName(_ lhs: KitchenConnection, _ rhs: KitchenConnection) -> Bool {
-            lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
-        }
-        func soonest(_ connections: [KitchenConnection], _ reset: KeyPath<KitchenConnection, Date?>) -> KitchenConnection? {
-            connections.sorted { lhs, rhs in
-                let left = lhs[keyPath: reset] ?? .distantFuture
-                let right = rhs[keyPath: reset] ?? .distantFuture
-                return left != right ? left < right : byName(lhs, rhs)
-            }.first
-        }
-        let eligible = connections.filter { ($0.status == .ok || $0.status == .coolingDown) && $0.sessionPercent != nil }
-        let weeklyHasRoom = eligible.filter { ($0.weeklyPercent ?? 0) < 100 }
-        let available = weeklyHasRoom.filter { ($0.sessionPercent ?? 100) < 100 }
-        if !available.isEmpty {
-            return available.sorted { lhs, rhs in
-                if lhs.sessionPercent != rhs.sessionPercent { return (lhs.sessionPercent ?? 0) > (rhs.sessionPercent ?? 0) }
-                let left = lhs.sessionResetsAt ?? .distantFuture
-                let right = rhs.sessionResetsAt ?? .distantFuture
-                return left != right ? left < right : byName(lhs, rhs)
-            }.first
-        }
-        if !weeklyHasRoom.isEmpty { return soonest(weeklyHasRoom, \.sessionResetsAt) }
-        return soonest(eligible, \.weeklyResetsAt)
-    }
+    /// How many provider rows the summary card has; providers past the last row fold into it.
+    static let groupSlots = 5
 
-    /// The summary card's Session and Weekly, both from `selectedConnection`; Weekly is absent when that
-    /// connection reports none, never borrowed from another.
-    static func summaryLines(_ connections: [KitchenConnection]) -> [MetricLine] {
-        guard let selected = selectedConnection(connections) else { return [] }
-        var lines: [MetricLine] = []
-        if let session = selected.sessionPercent {
-            lines.append(.progress(label: "Session", used: session, limit: 100, format: .percent,
-                                   resetsAt: selected.sessionResetsAt, periodDurationMs: sessionPeriodMs))
+    /// The summary card: one row per upstream provider, in the server's order, counting its accounts and each
+    /// routing state that is not OK (`3 accounts · 1 cooling down · 1 paused`). No bar is copied from any one
+    /// account: each account's windows live on its own card.
+    static func summaryGroups(_ connections: [KitchenConnection]) -> [(title: String, text: String)] {
+        var order: [String] = []
+        var members: [String: [KitchenConnection]] = [:]
+        for connection in connections {
+            let name = providerName(connection.provider)
+            if members[name] == nil { order.append(name) }
+            members[name, default: []].append(connection)
         }
-        if let weekly = selected.weeklyPercent {
-            lines.append(.progress(label: "Weekly", used: weekly, limit: 100, format: .percent,
-                                   resetsAt: selected.weeklyResetsAt, periodDurationMs: weeklyPeriodMs))
+        var groups = order.map { (title: $0, accounts: members[$0] ?? []) }
+        if groups.count > groupSlots {
+            let rest = groups[(groupSlots - 1)...].flatMap(\.accounts)
+            groups = Array(groups.prefix(groupSlots - 1)) + [(title: "Other Providers", accounts: rest)]
         }
-        return lines
-    }
-
-    /// Row titles that name the account a summary meter came from ("Session · AI-TECH - TEAM").
-    static func summaryTitles(_ connections: [KitchenConnection]) -> [String: String] {
-        guard let selected = selectedConnection(connections) else { return [:] }
-        return Dictionary(uniqueKeysWithValues: summaryLines(connections).map { ($0.label, "\($0.label) · \(selected.name)") })
-    }
-
-    /// "4 active · 1 paused": the problem's name when every problem is one kind, else "need attention".
-    static func summary(_ connections: [KitchenConnection]) -> String {
-        let base = "\(connections.count) active"
-        let problems = connections.filter(\.status.isProblem)
-        guard !problems.isEmpty else { return base }
-        let kinds = Set(problems.map(\.status))
-        let word = kinds.count == 1 ? kinds.first!.label.lowercased() : "need attention"
-        return "\(base) · \(problems.count) \(word)"
+        return groups.map { group in
+            var parts = [group.accounts.count == 1 ? "1 account" : "\(group.accounts.count) accounts"]
+            for status in [KitchenConnection.Status.coolingDown, .paused, .noBalance, .authError] {
+                let count = group.accounts.filter { $0.status == status }.count
+                if count > 0 { parts.append("\(count) \(status.label.lowercased())") }
+            }
+            return (title: group.title, text: parts.joined(separator: " · "))
+        }
     }
 
     private static func date(_ value: Any?) -> Date? {
