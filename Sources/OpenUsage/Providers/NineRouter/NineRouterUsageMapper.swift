@@ -1,5 +1,12 @@
 import Foundation
 
+/// One quota window of a Kitchen connection, under 9router's own name (`weekly fable (7d)`, `Rolling`).
+struct KitchenWindow: Equatable, Sendable {
+    var name: String
+    var percent: Double
+    var resetsAt: Date?
+}
+
 /// One upstream connection behind a 9router Kitchen, as kitchen-usage-proxy reports it.
 struct KitchenConnection: Equatable, Sendable {
     /// How 9router is treating the connection right now, not how long ago it last failed: cooling down
@@ -31,6 +38,8 @@ struct KitchenConnection: Equatable, Sendable {
     var weeklyPercent: Double?
     var sessionResetsAt: Date?
     var weeklyResetsAt: Date?
+    /// Every quota window, in the server's order. A proxy older than `windows` gives Session and Weekly.
+    var windows: [KitchenWindow] = []
     var cost30dUSD: Double
     var status: Status
     var until: Date?
@@ -51,7 +60,7 @@ enum NineRouterUsageMapper {
             else { return nil }
             let provider = entry["provider"] as? String
             let name = (entry["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-            return KitchenConnection(
+            var connection = KitchenConnection(
                 id: id,
                 name: name ?? provider ?? id,
                 provider: provider,
@@ -64,25 +73,101 @@ enum NineRouterUsageMapper {
                 until: date(entry["until"]),
                 errorCode: ProviderParse.number(entry["errorCode"]).map(Int.init)
             )
+            connection.windows = windows(entry["windows"]) ?? legacyWindows(connection)
+            return connection
         }
     }
 
-    /// A connection's own card: its windows and what it cost over 30 days. A window it does not report is
-    /// absent, not zero.
-    static func connectionUsage(_ connection: KitchenConnection) -> ProviderUsage {
-        var lines: [MetricLine] = []
+    private static func windows(_ value: Any?) -> [KitchenWindow]? {
+        guard let list = value as? [[String: Any]] else { return nil }
+        return list.compactMap { entry in
+            guard let name = entry["name"] as? String, let percent = ProviderParse.number(entry["percent"]) else { return nil }
+            return KitchenWindow(name: name, percent: ProviderParse.clampPercent(percent), resetsAt: date(entry["resetAt"]))
+        }
+    }
+
+    private static func legacyWindows(_ connection: KitchenConnection) -> [KitchenWindow] {
+        var out: [KitchenWindow] = []
         if let session = connection.sessionPercent {
-            lines.append(.progress(label: "Session", used: session, limit: 100, format: .percent,
-                                   resetsAt: connection.sessionResetsAt, periodDurationMs: sessionPeriodMs))
+            out.append(KitchenWindow(name: "Session", percent: session, resetsAt: connection.sessionResetsAt))
         }
         if let weekly = connection.weeklyPercent {
-            lines.append(.progress(label: "Weekly", used: weekly, limit: 100, format: .percent,
-                                   resetsAt: connection.weeklyResetsAt, periodDurationMs: weeklyPeriodMs))
+            out.append(KitchenWindow(name: "Weekly", percent: weekly, resetsAt: connection.weeklyResetsAt))
+        }
+        return out
+    }
+
+    /// How many windows a connection card has rows for; a seventh window is left out.
+    static let windowSlots = 6
+
+    /// 9router's window name, title-cased, without its parenthesised period: `weekly fable (7d)` → `Weekly Fable`.
+    static func windowTitle(_ raw: String) -> String {
+        let base = raw.split(separator: "(", maxSplits: 1).first.map(String.init) ?? raw
+        let words = base.split(whereSeparator: { $0 == " " || $0 == "_" || $0 == "-" })
+        guard !words.isEmpty else { return "Window" }
+        return words.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+    }
+
+    /// The window's length when its name states one (`(5h)`, `(7d)`); nil otherwise, never a guess.
+    static func windowPeriodMs(_ raw: String) -> Int? {
+        guard let match = raw.range(of: #"\((\d+)\s*([hdw])\)"#, options: .regularExpression) else { return nil }
+        let inner = raw[match].dropFirst().dropLast().replacingOccurrences(of: " ", with: "")
+        guard let unit = inner.last, let count = Int(inner.dropLast()) else { return nil }
+        switch unit {
+        case "h": return count * 3_600_000
+        case "d": return count * 86_400_000
+        case "w": return count * 7 * 86_400_000
+        default: return nil
+        }
+    }
+
+    /// The upstream provider as people write it: `opencode-go` → `OpenCode Go`.
+    static func providerName(_ provider: String?) -> String {
+        guard let provider, !provider.isEmpty else { return "Other" }
+        if provider.hasPrefix("anthropic-compatible") { return "Anthropic Compatible" }
+        if provider.hasPrefix("openai-compatible") { return "OpenAI Compatible" }
+        let known = ["claude": "Claude", "codex": "Codex", "opencode-go": "OpenCode Go", "openrouter": "OpenRouter",
+                     "gemini": "Gemini", "kimi": "Kimi", "openai": "OpenAI", "anthropic": "Anthropic"]
+        if let name = known[provider] { return name }
+        return windowTitle(provider)
+    }
+
+    /// The account's routing state when it is not OK, as a row: `Paused (429)`, `Cooling Down Until 20:18`.
+    static func statusText(_ connection: KitchenConnection, timeZone: TimeZone = .current) -> String? {
+        switch connection.status {
+        case .ok: return nil
+        case .paused: return connection.errorCode.map { "Paused (\($0))" } ?? "Paused"
+        case .noBalance: return "No Balance"
+        case .authError: return "Auth Error"
+        case .coolingDown:
+            guard let until = connection.until else { return "Cooling Down" }
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = timeZone
+            formatter.dateFormat = "HH:mm"
+            return "Cooling Down Until \(formatter.string(from: until))"
+        }
+    }
+
+    /// A connection's own card: every window as its own row (`Window 1`… renamed to 9router's names through
+    /// `lineTitles`, never merged), the routing state when it is not OK, and the API value of its last 30 days.
+    /// The plan badge names the upstream provider.
+    static func connectionUsage(_ connection: KitchenConnection, timeZone: TimeZone = .current) -> ProviderUsage {
+        var lines: [MetricLine] = []
+        var titles: [String: String] = [:]
+        for (index, window) in connection.windows.prefix(windowSlots).enumerated() {
+            let label = "Window \(index + 1)"
+            lines.append(.progress(label: label, used: window.percent, limit: 100, format: .percent,
+                                   resetsAt: window.resetsAt, periodDurationMs: windowPeriodMs(window.name)))
+            titles[label] = windowTitle(window.name)
+        }
+        if let status = statusText(connection, timeZone: timeZone) {
+            lines.append(.badge(label: "Status", text: status))
         }
         if connection.cost30dUSD > 0 {
-            lines.append(.values(label: "Cost 30 Days", values: [MetricValue(number: connection.cost30dUSD, kind: .dollars)]))
+            lines.append(.values(label: "API Value 30 Days", values: [MetricValue(number: connection.cost30dUSD, kind: .dollars)]))
         }
-        return ProviderUsage(plan: nil, lines: lines)
+        return ProviderUsage(plan: providerName(connection.provider), lines: lines, lineTitles: titles)
     }
 
     /// The one connection the summary card shows. Candidates are routable connections (OK or cooling down)
@@ -122,7 +207,16 @@ enum NineRouterUsageMapper {
     /// connection reports none, never borrowed from another.
     static func summaryLines(_ connections: [KitchenConnection]) -> [MetricLine] {
         guard let selected = selectedConnection(connections) else { return [] }
-        return connectionUsage(selected).lines.filter { $0.label == "Session" || $0.label == "Weekly" }
+        var lines: [MetricLine] = []
+        if let session = selected.sessionPercent {
+            lines.append(.progress(label: "Session", used: session, limit: 100, format: .percent,
+                                   resetsAt: selected.sessionResetsAt, periodDurationMs: sessionPeriodMs))
+        }
+        if let weekly = selected.weeklyPercent {
+            lines.append(.progress(label: "Weekly", used: weekly, limit: 100, format: .percent,
+                                   resetsAt: selected.weeklyResetsAt, periodDurationMs: weeklyPeriodMs))
+        }
+        return lines
     }
 
     /// Row titles that name the account a summary meter came from ("Session · AI-TECH - TEAM").

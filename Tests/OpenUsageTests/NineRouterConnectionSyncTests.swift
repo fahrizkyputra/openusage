@@ -124,7 +124,7 @@ final class NineRouterConnectionSyncTests: XCTestCase {
         XCTAssertEqual(runtime.count, 2)
         let result = await runtime[1].refresh()
         guard case .success(let snapshot) = result else { return XCTFail("the connection card should read: \(result)") }
-        XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Weekly", "Cost 30 Days"])
+        XCTAssertEqual(snapshot.lines.map(\.label), ["Window 1", "Window 2", "API Value 30 Days"])
         XCTAssertEqual(http.requests.map(\.url.path), ["/openusage/v1/accounts"])
     }
 

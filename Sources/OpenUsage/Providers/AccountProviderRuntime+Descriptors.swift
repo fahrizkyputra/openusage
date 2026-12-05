@@ -152,13 +152,14 @@ extension AccountProviderRuntime {
         case .ninerouterKitchen:
             // A connection card shows its own windows and cost; the summary card adds the account list and
             // the spend rows.
-            account.upstream != nil ? [
-                .percent(key: "session", provider: provider, title: "Session")
-                    .exportingLimit("session", unit: "percent"),
-                .percent(key: "weekly", provider: provider, title: "Weekly")
-                    .exportingLimit("weekly", unit: "percent"),
-                .values(key: "cost30d", provider: provider, title: "Cost 30 Days", metricLabel: "Cost 30 Days")
-            ] : [
+            account.upstream != nil
+                ? (1...NineRouterUsageMapper.windowSlots).map { slot in
+                    .percent(key: "window\(slot)", provider: provider, title: "Window \(slot)")
+                        .exportingLimit("window\(slot)", unit: "percent")
+                } + [
+                    .badge(key: "status", provider: provider, title: "Status"),
+                    .values(key: "apiValue30d", provider: provider, title: "API Value 30 Days", metricLabel: "API Value 30 Days")
+                ] : [
                 .percent(key: "session", provider: provider, title: "Session")
                     .exportingLimit("session", unit: "percent"),
                 .percent(key: "weekly", provider: provider, title: "Weekly")
