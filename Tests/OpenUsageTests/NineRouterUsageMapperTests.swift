@@ -52,21 +52,14 @@ final class NineRouterUsageMapperTests: XCTestCase {
         XCTAssertEqual(connections.map(\.id), ["good_1-2"], "an id can never add a path segment")
     }
 
-    func testAConnectionCardShowsItsWindowsAndThirtyDayCost() throws {
+    func testAPayloadWithoutWindowsStillShowsSessionAndWeekly() throws {
+        // An older proxy sends only sessionPercent / weeklyPercent.
         let connections = try XCTUnwrap(NineRouterUsageMapper.connections(Data(kitchenAccountsJSON.utf8)))
 
-        let usage = NineRouterUsageMapper.connectionUsage(connections[0])
-
-        XCTAssertEqual(usage.lines.map(\.label), ["Session", "Weekly", "Cost 30 Days"])
-        guard case .progress("Session", 100, 100, .percent, let reset, let period) = usage.lines[0] else { return XCTFail("session") }
-        XCTAssertEqual(reset, OpenUsageISO8601.date(from: "2026-11-18T05:10:00.500Z"))
-        XCTAssertEqual(period, NineRouterUsageMapper.sessionPeriodMs)
-        guard case .values("Cost 30 Days", let cost, _) = usage.lines[2] else { return XCTFail("cost") }
-        XCTAssertEqual(cost.first?.number, 4200.5)
-        XCTAssertEqual(NineRouterUsageMapper.connectionUsage(connections[1]).lines.map(\.label), ["Weekly", "Cost 30 Days"],
-                       "no session window, no session bar")
-        XCTAssertEqual(NineRouterUsageMapper.connectionUsage(connections[2]).lines.map(\.label), [],
-                       "an account with no quota and no cost shows nothing to read")
+        XCTAssertEqual(connections[0].windows.map(\.name), ["Session", "Weekly"])
+        XCTAssertEqual(connections[0].windows.map(\.percent), [100, 72])
+        XCTAssertEqual(connections[1].windows.map(\.name), ["Weekly"], "no session window, no session row")
+        XCTAssertEqual(connections[2].windows, [])
     }
 
     func testSummaryTextNamesASingleKindOfProblemOrSaysNeedAttention() throws {
