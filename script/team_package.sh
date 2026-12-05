@@ -15,6 +15,10 @@ set -euo pipefail
 #   TEAM_BUNDLE_ID    bundle id, e.g. com.example.openusage.team
 #   TEAM_KITCHEN_URL  9router Kitchen host baked into Info.plist, e.g. https://kitchen.example.com
 #   TEAM_UPDATE_REPO  owner/name of the private repo whose GitHub Releases the in-app update banner checks
+#   TEAM_SIGNING_IDENTITY  optional: name of a code-signing identity in the keychain. Every build signed with
+#                     the same identity keeps the same designated requirement, so macOS keeps the Keychain
+#                     access the user allowed ("Always Allow") across updates. Unset = ad-hoc signature,
+#                     which changes with every build and makes macOS ask (or refuse) again.
 # Env (optional):
 #   TEAM_VERSION      version string (default: 0.7.0-team.<commit count>)
 
@@ -112,11 +116,18 @@ cat >"$APP_CONTENTS/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Ad-hoc signature: Sparkle framework first (not --deep on the app so it keeps its own signature).
-"$ROOT_DIR/script/embed_sparkle.sh" "$APP_BUNDLE" "$APP_BINARY" "-" ""
-codesign --force --sign - "$CLI_BINARY"
-codesign --force --sign - --entitlements "$ROOT_DIR/script/OpenUsage.local.entitlements.plist" "$APP_BUNDLE"
+# Sparkle framework first (not --deep on the app so it keeps its own signature).
+SIGN_ID="${TEAM_SIGNING_IDENTITY:--}"
+[ "$SIGN_ID" = "-" ] && echo "==> ad-hoc signature (set TEAM_SIGNING_IDENTITY to keep Keychain access across updates)"
+"$ROOT_DIR/script/embed_sparkle.sh" "$APP_BUNDLE" "$APP_BINARY" "$SIGN_ID" ""
+codesign --force --sign "$SIGN_ID" "$CLI_BINARY"
+codesign --force --sign "$SIGN_ID" --entitlements "$ROOT_DIR/script/OpenUsage.local.entitlements.plist" "$APP_BUNDLE"
 codesign --verify --deep --strict "$APP_BUNDLE"
+if [ "$SIGN_ID" != "-" ]; then
+  codesign -d -r- "$APP_BUNDLE" 2>&1 | grep -q 'certificate leaf' \
+    || { echo "ERROR: signed with $SIGN_ID but the requirement does not pin a certificate" >&2; exit 1; }
+  echo "==> signed with a stable identity: $SIGN_ID"
+fi
 
 cat >"$OUT_DIR/INSTALL.md" <<'EOF'
 # OpenUsage (Team build) — 9router Kitchen, Command Code, Kimi
