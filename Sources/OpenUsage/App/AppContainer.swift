@@ -45,11 +45,16 @@ final class AppContainer {
         let hubGate = self.hubGate
         let hubs = CLIProxyHubSync(accounts: accounts, client: CLIProxyHubClient(http: http, gate: hubGate))
         self.hubs = hubs
+        // Team build: one Kitchen read share for the app's life, so every refresh re-syncs the Kitchen's
+        // connection accounts with what the API key may use.
+        let kitchenReads = KitchenReadShare()
+        kitchenReads.onRead = { [weak accounts] id, list in try? accounts?.syncKitchenConnections(of: id, to: list) }
         let makeRuntimes: RuntimeFactory = runtimeFactory ?? { currentAccounts, existing in
             ProviderCatalog.make(
                 accounts: currentAccounts, vault: accounts.credentialVault, hubKeys: accounts.hubKeys, http: http, hubGate: hubGate,
                 hubLoginMissing: { await hubs.relist($0) },
-                claudeSessions: claudeSessions, reusing: existing.compactMap { $0 as? AccountProviderRuntime }
+                claudeSessions: claudeSessions, kitchenReads: kitchenReads,
+                reusing: existing.compactMap { $0 as? AccountProviderRuntime }
             )
         }
         self.makeRuntimes = makeRuntimes

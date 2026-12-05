@@ -15,9 +15,9 @@ enum ProviderCatalog {
         hubLoginMissing: @escaping @Sendable (UUID) async -> Void = { _ in },
         claudeSessions: ClaudeSessions = ClaudeSessions(),
         kitchenHost: URL? = NineRouterKitchenHost.baseURL(),
+        kitchenReads: KitchenReadShare = KitchenReadShare(),
         reusing existing: [AccountProviderRuntime] = []
     ) -> [AccountProviderRuntime] {
-        let kitchenReads = KitchenReadShare()
         let existingByID = Dictionary(existing.map { ($0.account.id, $0) }, uniquingKeysWith: { first, _ in first })
         return accounts.map { account in
             guard let runtime = existingByID[account.id], runtime.account.hub == account.hub else {

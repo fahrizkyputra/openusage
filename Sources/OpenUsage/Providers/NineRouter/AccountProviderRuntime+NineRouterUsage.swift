@@ -8,7 +8,7 @@ extension AccountProviderRuntime {
         guard case .apiKey(let apiKey) = credential else { throw ProviderError.invalidResponse }
         guard let host = kitchenHost else { throw ProviderError.unavailable(NineRouterKitchenHost.notConfigured) }
         let client = NineRouterUsageClient(http: http, baseURL: host)
-        let connections = try await kitchenReads.connections(now: now()) {
+        let connections = try await kitchenReads.connections(for: account.parentID ?? account.id, now: now()) {
             let response = try await client.accounts(apiKey: apiKey)
             try ProviderError.requireSuccess(response, kind: .ninerouterKitchen)
             guard let list = NineRouterUsageMapper.connections(response.body) else { throw ProviderError.invalidResponse }

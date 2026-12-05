@@ -234,13 +234,16 @@ final class AccountStore {
 
     /// A team build's connection accounts: each hangs off the account that `parent` names (an account's
     /// `upstream` carries the connection id, and `parentID` ties it back) and has no credential of its own.
-    func applyConnectionAccounts(of parentID: UUID, to wanted: [(id: String, name: String)]) throws {
+    /// A new connection goes right after the last one of the same `group` (its upstream provider), else after
+    /// the parent's last connection, else after the parent; existing accounts never move.
+    func applyConnectionAccounts(of parentID: UUID, to wanted: [(id: String, name: String, group: String)]) throws {
         let owned = accounts.filter { $0.upstream != nil && $0.parentID == parentID }
         let wantedIDs = Set(wanted.map(\.id))
         var changed = false
         let gone = owned.filter { !wantedIDs.contains($0.upstream ?? "") }.map(\.id)
         if !gone.isEmpty { accounts.removeAll { gone.contains($0.id) }; changed = true }
-        for (id, name) in wanted {
+        let groupOf = Dictionary(wanted.map { ($0.id, $0.group) }, uniquingKeysWith: { first, _ in first })
+        for (id, name, group) in wanted {
             let label = Self.name(name, for: .ninerouterKitchen)
             if let index = accounts.firstIndex(where: { $0.parentID == parentID && $0.upstream == id }) {
                 if accounts[index].label != label { accounts[index].label = label; changed = true }
@@ -248,7 +251,10 @@ final class AccountStore {
                 var account = newAccount(kind: .ninerouterKitchen, label: name)
                 account.upstream = id
                 account.parentID = parentID
-                accounts.append(account)
+                let sameGroup = accounts.lastIndex { $0.parentID == parentID && groupOf[$0.upstream ?? ""] == group }
+                let anyChild = accounts.lastIndex { $0.parentID == parentID }
+                let parent = accounts.firstIndex { $0.id == parentID }
+                if let after = sameGroup ?? anyChild ?? parent { accounts.insert(account, at: after + 1) } else { accounts.append(account) }
                 changed = true
             }
         }
